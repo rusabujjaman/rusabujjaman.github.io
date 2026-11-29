@@ -118,6 +118,7 @@ function doGet(e) {
   const items = rows
     .filter(r => r[0] && r[2] && !isHidden_(r[7]))
     .map(r => ({
+      id: String(r[0]),
       time: r[1] instanceof Date ? r[1].toISOString() : String(r[1]),
       name: String(r[2]).replace(/^'/, ''),
       q: String(r[3]).replace(/^'/, ''),
@@ -135,6 +136,8 @@ function doPost(e) {
   try { d = JSON.parse(e.postData.contents); } catch (err) { return out_({ ok: false, err: 'bad' }); }
   if (d.hp) return out_({ ok: true });                         // bot trap
   if (d.action === 'follow') return follow_(d);
+  if (d.action === 'pair') return pair_(d);
+  if (d.action === 'answer' || d.action === 'hide') return botAction_(d);
   const name = String(d.name || '').trim().slice(0, 60);
   const q = String(d.q || '').trim().slice(0, 2000);
   if (!name || !q) return out_({ ok: false, err: 'need' });
@@ -165,6 +168,38 @@ function doPost(e) {
     sheet_().appendRow([Utilities.getUuid(), new Date(), safe_(name), safe_(q), fileId, type, '', '']);
   } finally { lock.releaseLock(); }
   return out_({ ok: true });
+}
+
+// ── Telegram bot (@rusab1_bot): notun prosno janay, bot thekei uttor/hide ──
+// Bot prothombar ekta gopon key pathay (pair). Key ta Script Properties e "BOT_KEY" naame thake.
+// Reset korte: Project Settings > Script Properties theke BOT_KEY muche dao.
+function pair_(d) {
+  const key = String(d.key || '');
+  if (!/^[\w-]{32,}$/.test(key)) return out_({ ok: false, err: 'key' });
+  const lock = LockService.getScriptLock(); lock.waitLock(20000);
+  try {
+    const p = PropertiesService.getScriptProperties();
+    const cur = p.getProperty('BOT_KEY');
+    if (!cur) { p.setProperty('BOT_KEY', key); return out_({ ok: true, status: 'paired' }); }
+    return out_({ ok: cur === key, status: cur === key ? 'exists' : 'taken' });
+  } finally { lock.releaseLock(); }
+}
+
+function botAction_(d) {
+  const cur = PropertiesService.getScriptProperties().getProperty('BOT_KEY');
+  if (!cur || String(d.key || '') !== cur) return out_({ ok: false, err: 'auth' });
+  const id = String(d.id || '');
+  const lock = LockService.getScriptLock(); lock.waitLock(20000);
+  try {
+    const sh = sheet_(), ids = sh.getRange(1, 1, sh.getLastRow(), 1).getValues();
+    for (let i = 1; i < ids.length; i++) {
+      if (String(ids[i][0]) !== id) continue;
+      if (d.action === 'answer') sh.getRange(i + 1, 7).setValue(safe_(String(d.a || '').slice(0, 3000)));
+      else sh.getRange(i + 1, 8).setValue('yes');
+      return out_({ ok: true });
+    }
+    return out_({ ok: false, err: 'notfound' });
+  } finally { lock.releaseLock(); }
 }
 
 function follow_(d) {
